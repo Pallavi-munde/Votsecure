@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.auth import get_current_voter
 from app.db import get_db
 from app.elections import require_admin
-from app.models import AuditEvent, Ballot, Candidate, Election, VoterAccount, VoteAuthorization
+from app.models import AuditEvent, Ballot, Candidate, Election, VoterAccount, VoterVerification, VoteAuthorization
 
 router = APIRouter(prefix="/api/admin/reports", tags=["admin reports and audit"])
 
@@ -42,6 +42,49 @@ def report_overview(
         "closed_count": sum(row["status"] == "closed" for row in rows),
         "total_ballots": sum(row["ballot_count"] for row in rows),
         "elections": rows,
+    }
+
+
+@router.get("/activity")
+def voter_activity(
+    admin: VoterAccount = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Return aggregate participation metrics only; never return voter identities or ballot choices."""
+    total_accounts = db.scalar(select(func.count(VoterAccount.id))) or 0
+    kyc_submitted = db.scalar(
+        select(func.count(VoterVerification.id)).where(VoterVerification.kyc_status == "submitted")
+    ) or 0
+    otp_verified = db.scalar(
+        select(func.count(VoterVerification.id)).where(VoterVerification.otp_verified.is_(True))
+    ) or 0
+    elections = db.scalars(select(Election).order_by(Election.id.desc())).all()
+    participation = []
+    for election in elections:
+        verified_in_region = db.scalar(
+            select(func.count(VoterVerification.id)).where(
+                VoterVerification.otp_verified.is_(True),
+                func.lower(VoterVerification.region) == election.region.lower(),
+            )
+        ) or 0
+        authorizations = db.scalar(
+            select(func.count(VoteAuthorization.id)).where(VoteAuthorization.election_id == election.id)
+        ) or 0
+        participation.append({
+            "election_id": election.id,
+            "election_title": election.title,
+            "status": election.status,
+            "verified_voters_in_region": verified_in_region,
+            "authorized_participants": authorizations,
+            "not_yet_authorized": max(verified_in_region - authorizations, 0),
+            "ballot_count": db.scalar(select(func.count(Ballot.id)).where(Ballot.election_id == election.id)) or 0,
+        })
+    return {
+        "registered_accounts": total_accounts,
+        "kyc_submitted_accounts": kyc_submitted,
+        "otp_verified_accounts": otp_verified,
+        "participation_by_election": participation,
+        "privacy_note": "Aggregate counts only. No voter names, email addresses, account IDs, or candidate choices are exposed.",
     }
 
 
