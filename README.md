@@ -17,7 +17,9 @@ VoteSecure is an academic prototype for a privacy-aware digital voting workflow.
 - [x] Flutter starter dashboard
 - [x] FastAPI service with system and database health endpoints
 - [x] Local PostgreSQL development configuration
-- [ ] Authentication and voter registration
+- [x] Email-based voter registration and login with Argon2 password hashing and short-lived JWT access tokens
+- [x] Authenticated voter profile endpoint (`GET /api/auth/me`)
+- [ ] OTP verification and account activation
 - [ ] KYC and OTP workflow
 - [ ] Face-verification demo and fingerprint simulator
 - [ ] Election and candidate management
@@ -42,7 +44,7 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-Open the API documentation at http://127.0.0.1:8000/docs.
+Before starting the API, set a local JWT secret in PowerShell (keep it private and never commit it):\n\n\`\`\`powershell\n$env:SECRET_KEY = [guid]::NewGuid().ToString() + [guid]::NewGuid().ToString()\n\`\`\`\n\nOpen the API documentation at http://127.0.0.1:8000/docs. Authentication endpoints are `POST /api/auth/register`, `POST /api/auth/login`, and `GET /api/auth/me`. The profile endpoint requires `Authorization: Bearer <access_token>`.
 
 ## Run the Flutter app
 In a separate terminal:
