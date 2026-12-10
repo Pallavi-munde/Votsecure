@@ -7,22 +7,55 @@ VoteSecure is an academic prototype for a privacy-aware digital voting workflow.
 - Backend: Python and FastAPI
 - Database: PostgreSQL
 
-## Planned modules
-1. Voter registration and login
-2. KYC workflow and OTP verification
-3. Face-verification demo and fingerprint simulator
-4. Panchayat and State election management
-5. Candidate listing and vote submission
-6. Duplicate-vote prevention and voting receipts
-7. Election results and administrative audit records
+## Repository layout
+- `frontend/`: Flutter application
+- `backend/`: FastAPI service
+- `docker-compose.yml`: local PostgreSQL service
 
-## Privacy design
-The prototype is intended to keep voter identity data separate from ballot records. The implementation must enforce one-vote-per-eligible-voter rules transactionally and must not expose a voter's identity alongside their ballot.
+## Current development status
+- [x] Initial repository documentation
+- [x] Flutter starter dashboard
+- [x] FastAPI service with system and database health endpoints
+- [x] Local PostgreSQL development configuration
+- [ ] Authentication and voter registration
+- [ ] KYC and OTP workflow
+- [ ] Face-verification demo and fingerprint simulator
+- [ ] Election and candidate management
+- [ ] Transaction-safe vote submission and duplicate-vote prevention
+- [ ] Receipts, results, audit trail, and automated tests
 
-## Development status
-This repository is being initialized. Features will be implemented incrementally with tests and setup instructions.
+## Run the backend
+From the repository root, start PostgreSQL:
 
-## Local development
-See the backend and frontend folders as they are added. Never use real voter data or production election credentials.
+```bash
+docker compose up -d postgres
+```
 
-> **Important:** VoteSecure is an educational prototype, not a certified election system. Face and fingerprint checks are simulated until a properly reviewed, secure integration is implemented. It must not be used to conduct real elections.
+Create a virtual environment and install dependencies:
+
+```bash
+cd backend
+python -m venv .venv
+# Windows PowerShell:
+.venv\\Scripts\\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+
+Open the API documentation at http://127.0.0.1:8000/docs.
+
+## Run the Flutter app
+In a separate terminal:
+
+```bash
+cd frontend
+flutter pub get
+flutter run
+```
+
+The Flutter screen is currently a starter dashboard; feature workflows will be connected incrementally.
+
+## Privacy and safety
+The design aims to keep voter identity data separate from ballot records. Vote submission must be implemented with database transactions and uniqueness constraints. Do not store identity fields alongside ballot selections or expose voter-to-ballot mappings in the UI.
+
+**Academic prototype only:** Do not use real voter data, production credentials, or this software to conduct real elections. Face and fingerprint checks are planned demonstration flows and are not real biometric authentication. A real-world system would require independent security, privacy, accessibility, legal, and election-integrity reviews.
