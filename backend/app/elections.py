@@ -157,6 +157,12 @@ def update_election(
     next_status = updates.get("status", election.status)
     if next_status not in {"draft", "published", "closed"}:
         raise HTTPException(status_code=422, detail="Status must be draft, published, or closed.")
+    if election.status == "closed" and updates:
+        raise HTTPException(status_code=409, detail="Closed elections are final and cannot be changed.")
+    if election.status == "published" and next_status == "draft":
+        raise HTTPException(status_code=409, detail="A published election cannot return to draft.")
+    if election.status == "draft" and next_status == "closed":
+        raise HTTPException(status_code=409, detail="Publish the election before closing it.")
     if next_status == "published":
         candidate_count = db.scalar(select(__import__("sqlalchemy").func.count(Candidate.id)).where(Candidate.election_id == election_id)) or 0
         if candidate_count < 2:
