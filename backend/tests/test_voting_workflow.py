@@ -246,3 +246,81 @@ def test_otp_attempt_limit_and_resend_cooldown(client):
         json={"code": first.json()["demo_otp"]},
     )
     assert locked.status_code == 429
+
+
+def test_admin_activity_is_aggregate_and_does_not_expose_voter_or_choice(client):
+    admin = headers(register(client, "Demo Admin", "admin@example.com"))
+    voter = headers(register(client, "Private Voter", "private-voter@example.com"))
+    election_id, candidates = create_published_election(client, admin)
+    verify_demo_voter(client, voter, region="Pune")
+    cast = client.post(
+        f"/api/voting/elections/{election_id}/ballot",
+        headers=voter,
+        json={"candidate_id": candidates[0]},
+    )
+    assert cast.status_code == 201
+
+    activity = client.get("/api/admin/reports/activity", headers=admin)
+    assert activity.status_code == 200
+    payload = activity.json()
+    assert payload["registered_accounts"] == 2
+    assert payload["kyc_submitted_accounts"] == 1
+    assert payload["otp_verified_accounts"] == 1
+    row = payload["participation_by_election"][0]
+    assert row["authorized_participants"] == 1
+    assert row["ballot_count"] == 1
+    serialized = str(payload)
+    assert "private-voter@example.com" not in serialized
+    assert "Private Voter" not in serialized
+    assert "candidate_id" not in serialized
+    assert "candidate_choice" not in serialized
+
+
+def test_election_lifecycle_cannot_reopen_or_skip_publish(client):
+    admin = headers(register(client, "Demo Admin", "admin@example.com"))
+    created = client.post(
+        "/api/admin/elections",
+        headers=admin,
+        json={"title": "Lifecycle Test", "region": "Pune"},
+    )
+    assert created.status_code == 201
+    election_id = created.json()["id"]
+
+    skip_publish = client.patch(
+        f"/api/admin/elections/{election_id}",
+        headers=admin,
+        json={"status": "closed"},
+    )
+    assert skip_publish.status_code == 409
+
+    for name, symbol in [("Candidate A", "A"), ("Candidate B", "B")]:
+        added = client.post(
+            f"/api/admin/elections/{election_id}/candidates",
+            headers=admin,
+            json={"full_name": name, "party_name": "Demo", "symbol": symbol},
+        )
+        assert added.status_code == 201
+    published = client.patch(
+        f"/api/admin/elections/{election_id}",
+        headers=admin,
+        json={"status": "published"},
+    )
+    assert published.status_code == 200
+    reverted = client.patch(
+        f"/api/admin/elections/{election_id}",
+        headers=admin,
+        json={"status": "draft"},
+    )
+    assert reverted.status_code == 409
+    closed = client.patch(
+        f"/api/admin/elections/{election_id}",
+        headers=admin,
+        json={"status": "closed"},
+    )
+    assert closed.status_code == 200
+    reopened = client.patch(
+        f"/api/admin/elections/{election_id}",
+        headers=admin,
+        json={"status": "published"},
+    )
+    assert reopened.status_code == 409
