@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -79,6 +79,12 @@ def candidate_out(c: Candidate):
     }
 
 
+@router.get("/api/admin/access")
+def admin_access(voter: VoterAccount = Depends(get_current_voter)):
+    allowed = {email.strip().lower() for email in os.getenv("ADMIN_EMAILS", "").split(",") if email.strip()}
+    return {"is_admin": voter.email.lower() in allowed}
+
+
 @router.get("/api/elections")
 def list_published_elections(
     voter: VoterAccount = Depends(get_current_voter),
@@ -87,7 +93,7 @@ def list_published_elections(
     elections = db.scalars(select(Election).where(Election.status == "published").order_by(Election.id.desc())).all()
     result = []
     for election in elections:
-        count = db.scalar(select(__import__("sqlalchemy").func.count(Candidate.id)).where(Candidate.election_id == election.id)) or 0
+        count = db.scalar(select(func.count(Candidate.id)).where(Candidate.election_id == election.id)) or 0
         result.append(election_out(election, count))
     return {"elections": result}
 
