@@ -249,6 +249,17 @@ class _VoterHomeState extends State<VoterHome> {
     });
   }
 
+  Future<void> closeAdminElection(int id) async {
+    await perform(() async {
+      final r = await http.patch(Uri.parse('$apiBaseUrl/api/admin/elections/$id'), headers: headers, body: jsonEncode({'status': 'closed'})).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode != 200) throw Exception(data['detail'] ?? 'Could not close election.');
+      setState(() { message = 'Election closed. Final results are now visible to voters.'; messageIsError = false; });
+      await loadAdminElections();
+      await loadElections();
+    });
+  }
+
   Widget buildAdminSection() {
     if (!isAdmin) return const SizedBox.shrink();
     final drafts = adminElections.where((e) => e['status'] == 'draft').toList();
@@ -289,7 +300,11 @@ class _VoterHomeState extends State<VoterHome> {
             contentPadding: EdgeInsets.zero,
             title: Text(e['title'].toString()),
             subtitle: Text('${e['region']} · ${e['candidate_count']} candidates · ${e['status']}'),
-            trailing: e['status'] == 'draft' ? TextButton(onPressed: busy ? null : () => publishAdminElection(e['id'] as int), child: const Text('Publish')) : const Icon(Icons.check_circle_outline, color: Colors.green),
+            trailing: e['status'] == 'draft'
+                ? TextButton(onPressed: busy ? null : () => publishAdminElection(e['id'] as int), child: const Text('Publish'))
+                : e['status'] == 'published'
+                    ? TextButton(onPressed: busy ? null : () => closeAdminElection(e['id'] as int), child: const Text('Close'))
+                    : const Icon(Icons.check_circle_outline, color: Colors.green),
           )),
           Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: loadAdminElections, icon: const Icon(Icons.refresh), label: const Text('Refresh'))),
         ]),
