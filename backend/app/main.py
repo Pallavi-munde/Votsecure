@@ -1,13 +1,28 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.db import database_is_available
+from app.auth import router as auth_router
+from app.db import database_is_available, engine
+from app.models import Base
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # For this learning prototype, create missing tables at startup.
+    # Use Alembic migrations before any production deployment.
+    Base.metadata.create_all(bind=engine)
+    yield
+
 
 app = FastAPI(
     title="VoteSecure API",
     description="Backend API for the VoteSecure academic prototype.",
-    version="0.1.0",
+    version="0.2.0",
+    lifespan=lifespan,
 )
+app.include_router(auth_router)
 
 
 @app.get("/", tags=["system"])
