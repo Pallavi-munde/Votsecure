@@ -19,12 +19,14 @@ VoteSecure is an academic prototype for a privacy-aware digital voting workflow.
 - [x] Local PostgreSQL development configuration
 - [x] Email-based voter registration and login with Argon2 password hashing and short-lived JWT access tokens
 - [x] Authenticated voter profile endpoint (`GET /api/auth/me`)
-- [ ] OTP verification and account activation
-- [ ] KYC and OTP workflow
-- [ ] Face-verification demo and fingerprint simulator
-- [ ] Election and candidate management
-- [ ] Transaction-safe vote submission and duplicate-vote prevention
-- [ ] Receipts, results, audit trail, and automated tests
+- [x] Synthetic demo KYC and OTP verification (no SMS or government identity check)
+- [x] Election and candidate management with administrator access
+- [x] Voter eligibility checks using demo region and verification state
+- [x] Transaction-safe ballot submission and database-enforced duplicate-vote prevention
+- [x] One-time receipt codes with hashed storage and receipt verification
+- [x] Results released after an administrator closes the election
+- [x] Administrator audit trail, election overview, and CSV report endpoint
+- [x] Automated API workflow and access-control tests (GitHub Actions)
 
 ## Run the backend
 From the repository root, start PostgreSQL:
@@ -61,3 +63,30 @@ The Flutter screen is currently a starter dashboard; feature workflows will be c
 The design aims to keep voter identity data separate from ballot records. Vote submission must be implemented with database transactions and uniqueness constraints. Do not store identity fields alongside ballot selections or expose voter-to-ballot mappings in the UI.
 
 **Academic prototype only:** Do not use real voter data, production credentials, or this software to conduct real elections. Face and fingerprint checks are planned demonstration flows and are not real biometric authentication. A real-world system would require independent security, privacy, accessibility, legal, and election-integrity reviews.
+
+
+## Run backend tests
+
+From the repository root:
+
+```bash
+pip install -r backend/requirements.txt pytest httpx
+cd backend
+PYTHONPATH=. pytest -q
+```
+
+The tests use an isolated in-memory SQLite database and synthetic test accounts. They do not create test voters, elections, or ballots in the hosted PostgreSQL database.
+
+The GitHub Actions workflow runs these tests on pushes and pull requests to `develop` and `main`.
+
+## Implemented demo workflow
+
+1. Register and log in.
+2. Submit a synthetic demo KYC reference and declared region.
+3. Request and verify a demo OTP (no SMS is sent).
+4. Check election eligibility.
+5. Submit one ballot; a database uniqueness constraint prevents a second ballot by the same account in the same election.
+6. Verify the one-time receipt code.
+7. An administrator closes the election; results and CSV reporting become available.
+
+**Security boundary:** This is an academic prototype. Identity/authorization records and ballot records are stored in separate tables, but the design is not a cryptographically anonymous voting protocol and has not undergone an independent security audit. Do not use it for real elections or submit real identity/biometric data.
