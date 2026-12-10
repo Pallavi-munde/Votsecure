@@ -29,6 +29,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "https://pallavi-munde.github.io",
+        "https://votesecure-frontend-z3gu.onrender.com",
         "http://localhost:3000",
         "http://localhost:5000",
         "http://localhost:8080",
