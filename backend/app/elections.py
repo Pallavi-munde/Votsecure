@@ -9,9 +9,13 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_current_voter
 from app.db import get_db
-from app.models import Candidate, Election, VoterAccount
+from app.models import AuditEvent, Candidate, Election, VoterAccount
 
 router = APIRouter(tags=["elections and candidates"])
+
+
+def record_admin_event(db: Session, actor_id: int, action: str, entity_type: str, entity_id: int | None, detail: str) -> None:
+    db.add(AuditEvent(actor_id=actor_id, action=action, entity_type=entity_type, entity_id=entity_id, outcome="success", detail=detail[:240]))
 
 
 def require_admin(voter: VoterAccount = Depends(get_current_voter)) -> VoterAccount:
@@ -132,6 +136,8 @@ def create_election(
 ):
     election = Election(**payload.model_dump(), created_by=admin.id, status="draft")
     db.add(election)
+    db.flush()
+    record_admin_event(db, admin.id, "election.created", "election", election.id, f"Created draft election: {election.title}")
     db.commit()
     db.refresh(election)
     return election_out(election)
@@ -161,6 +167,9 @@ def update_election(
         raise HTTPException(status_code=422, detail="Election closing time must be later than opening time.")
     for key, value in updates.items():
         setattr(election, key, value)
+    if updates:
+        changed = ", ".join(sorted(updates.keys()))
+        record_admin_event(db, admin.id, "election.updated", "election", election.id, f"Updated election fields: {changed}; status={election.status}")
     db.commit()
     db.refresh(election)
     return election_out(election)
@@ -181,6 +190,8 @@ def add_candidate(
     candidate = Candidate(election_id=election_id, **payload.model_dump())
     db.add(candidate)
     try:
+        db.flush()
+        record_admin_event(db, admin.id, "candidate.created", "candidate", candidate.id, f"Added candidate {candidate.full_name} to election {election_id}")
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -202,6 +213,7 @@ def remove_candidate(
         raise HTTPException(status_code=404, detail="Election or candidate not found.")
     if election.status != "draft":
         raise HTTPException(status_code=409, detail="Candidates can only be changed while the election is a draft.")
+    record_admin_event(db, admin.id, "candidate.deleted", "candidate", candidate.id, f"Removed candidate {candidate.full_name} from election {election_id}")
     db.delete(candidate)
     db.commit()
     return {"message": "Candidate removed."}

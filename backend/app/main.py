@@ -9,6 +9,7 @@ from app.auth import router as auth_router
 from app.verification import router as verification_router
 from app.elections import router as elections_router
 from app.voting import router as voting_router
+from app.audit import router as audit_router
 from app.db import database_is_available, engine
 from app.models import Base
 
@@ -52,6 +53,7 @@ app.include_router(auth_router)
 app.include_router(verification_router)
 app.include_router(elections_router)
 app.include_router(voting_router)
+app.include_router(audit_router)
 
 
 @app.get("/", tags=["system"])
