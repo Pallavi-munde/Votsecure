@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.auth import router as auth_router
@@ -19,9 +20,24 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="VoteSecure API",
     description="Backend API for the VoteSecure academic prototype.",
-    version="0.2.0",
+    version="0.2.1",
     lifespan=lifespan,
 )
+
+# GitHub Pages site origin plus local development origins.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://pallavi-munde.github.io",
+        "http://localhost:3000",
+        "http://localhost:5000",
+        "http://localhost:8080",
+    ],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
 app.include_router(auth_router)
 
 
