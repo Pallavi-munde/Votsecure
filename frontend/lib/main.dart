@@ -183,8 +183,9 @@ class _VoterHomeState extends State<VoterHome> {
       if (r.statusCode == 200 && mounted) {
         setState(() {
           adminElections = (data['elections'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-          if (selectedAdminElectionId == null && adminElections.any((e) => e['status'] == 'draft')) {
-            selectedAdminElectionId = adminElections.firstWhere((e) => e['status'] == 'draft')['id'] as int;
+          final draftIds = adminElections.where((e) => e['status'] == 'draft').map((e) => e['id'] as int).toSet();
+          if (selectedAdminElectionId == null || !draftIds.contains(selectedAdminElectionId)) {
+            selectedAdminElectionId = draftIds.isEmpty ? null : draftIds.first;
           }
         });
       }
