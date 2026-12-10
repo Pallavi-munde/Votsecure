@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.auth import router as auth_router
+from app.verification import router as verification_router
 from app.db import database_is_available, engine
 from app.models import Base
 
@@ -40,6 +41,7 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(verification_router)
 
 
 @app.get("/", tags=["system"])
