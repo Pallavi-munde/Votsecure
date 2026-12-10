@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: votesecure-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: votesecure
+      POSTGRES_USER: votesecure
+      POSTGRES_PASSWORD: dev_password_change_me
+    ports:
+      - "5432:5432"
+    volumes:
+      - votesecure_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U votesecure -d votesecure"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  votesecure_pgdata:
