@@ -1,7 +1,9 @@
 import os
+from collections.abc import Generator
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 
 
 def get_database_url() -> str:
@@ -12,6 +14,15 @@ def get_database_url() -> str:
 
 
 engine: Engine = create_engine(get_database_url(), pool_pre_ping=True)
+SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+
+def get_db() -> Generator[Session, None, None]:
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
 
 
 def database_is_available() -> bool:
