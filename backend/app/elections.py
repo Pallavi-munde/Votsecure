@@ -105,7 +105,7 @@ def list_published_candidates(
     db: Session = Depends(get_db),
 ):
     election = db.get(Election, election_id)
-    if election is None or election.status != "published":
+    if election is None or election.status not in {"published", "closed"}:
         raise HTTPException(status_code=404, detail="Published election not found.")
     candidates = db.scalars(select(Candidate).where(Candidate.election_id == election_id).order_by(Candidate.full_name)).all()
     return {"candidates": [candidate_out(c) for c in candidates]}

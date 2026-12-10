@@ -32,6 +32,7 @@ class VoterVerification(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     voter_id: Mapped[int] = mapped_column(ForeignKey("voter_accounts.id", ondelete="CASCADE"), nullable=False, index=True)
     demo_reference: Mapped[str] = mapped_column(String(40), nullable=False)
+    region: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     kyc_status: Mapped[str] = mapped_column(String(20), nullable=False, default="submitted")
     otp_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     otp_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
