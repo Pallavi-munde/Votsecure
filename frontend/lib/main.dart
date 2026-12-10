@@ -106,7 +106,7 @@ class _AuthGateState extends State<AuthGate> {
           FilledButton(onPressed: busy ? null : submit, style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F766E), padding: const EdgeInsets.symmetric(vertical: 15)), child: busy ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : Text(isRegister ? 'Create account' : 'Sign in')),
           TextButton(onPressed: busy ? null : () => setState(() { isRegister = !isRegister; message = null; }), child: Text(isRegister ? 'Already registered? Sign in' : 'New voter? Create an account')),
           const Divider(height: 28),
-          const Text('Demo notice: This prototype currently supports account registration and sign-in only. Election, ballot and vote-counting features are not yet enabled. Do not use for real elections.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.black54)),
+          const Text('Demo notice: This academic prototype supports account access, simulated KYC/OTP and published election listings. Ballot casting and official vote counting are not enabled. Do not use for real elections.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.black54)),
         ]))),
       ))),
     );
@@ -128,12 +128,15 @@ class _VoterHomeState extends State<VoterHome> {
   bool busy = false;
   String kycStatus = 'Loading';
   bool otpVerified = false;
+  bool electionsLoading = false;
+  List<Map<String, dynamic>> elections = [];
+  final Map<int, List<Map<String, dynamic>>> candidatesByElection = {};
   String? demoOtp;
   String? message;
   bool messageIsError = false;
 
   @override
-  void initState() { super.initState(); loadStatus(); }
+  void initState() { super.initState(); loadStatus(); loadElections(); }
   @override
   void dispose() { referenceController.dispose(); otpController.dispose(); super.dispose(); }
 
@@ -150,6 +153,70 @@ class _VoterHomeState extends State<VoterHome> {
         setState(() { kycStatus = data['kyc_status']?.toString() ?? 'not_submitted'; otpVerified = data['otp_verified'] == true; });
       }
     } catch (_) { if (mounted) setState(() => message = 'Could not load verification status.'); }
+  }
+
+  Future<void> loadElections() async {
+    setState(() => electionsLoading = true);
+    try {
+      final r = await http.get(Uri.parse('$apiBaseUrl/api/elections'), headers: headers).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode != 200) throw Exception(data['detail'] ?? 'Could not load elections.');
+      if (mounted) setState(() => elections = (data['elections'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList());
+    } catch (e) {
+      if (mounted) setState(() => message = 'Election list: ${e.toString().replaceFirst('Exception: ', '')}');
+    } finally { if (mounted) setState(() => electionsLoading = false); }
+  }
+
+  Future<void> loadCandidates(int electionId) async {
+    try {
+      final r = await http.get(Uri.parse('$apiBaseUrl/api/elections/$electionId/candidates'), headers: headers).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode != 200) throw Exception(data['detail'] ?? 'Could not load candidates.');
+      if (mounted) setState(() => candidatesByElection[electionId] = (data['candidates'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList());
+    } catch (e) {
+      if (mounted) setState(() => message = e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Widget buildElectionSection() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            const Expanded(child: Text('Published elections', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold))),
+            IconButton(tooltip: 'Refresh elections', onPressed: electionsLoading ? null : loadElections, icon: const Icon(Icons.refresh)),
+          ]),
+          const Text('Browse election information and candidate profiles. This screen does not cast a vote.', style: TextStyle(color: Colors.black54)),
+          const SizedBox(height: 10),
+          if (electionsLoading) const Center(child: Padding(padding: EdgeInsets.all(14), child: CircularProgressIndicator())),
+          if (!electionsLoading && elections.isEmpty) const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('No published elections yet. An authorised administrator must publish an election.')),
+          ...elections.map((e) {
+            final id = e['id'] as int;
+            final candidates = candidatesByElection[id] ?? [];
+            return Card(
+              margin: const EdgeInsets.only(top: 8),
+              child: ExpansionTile(
+                onExpansionChanged: (expanded) { if (expanded && !candidatesByElection.containsKey(id)) loadCandidates(id); },
+                leading: const Icon(Icons.how_to_vote_outlined, color: Color(0xFF0F766E)),
+                title: Text(e['title']?.toString() ?? 'Election', style: const TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text('${e['region'] ?? ''} · ${e['election_type'] ?? 'local'} · ${e['candidate_count'] ?? 0} candidates'),
+                children: [
+                  if (!candidatesByElection.containsKey(id)) const Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()),
+                  if (candidatesByElection.containsKey(id) && candidates.isEmpty) const Padding(padding: EdgeInsets.all(12), child: Text('No candidate profiles available.')),
+                  ...candidates.map((candidate) => ListTile(
+                    leading: CircleAvatar(child: Text((candidate['symbol']?.toString().isNotEmpty ?? false) ? candidate['symbol'].toString().substring(0, 1).toUpperCase() : '•')),
+                    title: Text(candidate['full_name']?.toString() ?? 'Candidate'),
+                    subtitle: Text('${candidate['party_name'] ?? ''} · Symbol: ${candidate['symbol'] ?? ''}${(candidate['manifesto'] ?? '').toString().isNotEmpty ? '\n${candidate['manifesto']}' : ''}'),
+                    isThreeLine: (candidate['manifesto'] ?? '').toString().isNotEmpty,
+                  )),
+                ],
+              ),
+            );
+          }),
+        ]),
+      ),
+    );
   }
 
   Future<void> submitKyc() async {
@@ -246,9 +313,10 @@ class _VoterHomeState extends State<VoterHome> {
           const SizedBox(height: 6),
           Text(otpVerified ? 'OTP status: Verified' : 'OTP status: Not verified', style: const TextStyle(fontWeight: FontWeight.w600)),
         ]))),
+        buildElectionSection(),
         if (message != null) Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Text(message!, style: TextStyle(color: messageIsError ? Colors.red.shade700 : Colors.green.shade700))),
         if (busy) const Padding(padding: EdgeInsets.all(8), child: Center(child: CircularProgressIndicator())),
-        const StatusCard(icon: Icons.how_to_vote_outlined, title: 'Election and ballot', detail: 'Election and candidate APIs are still under development.', state: 'Coming next'),
+        const StatusCard(icon: Icons.how_to_vote_outlined, title: 'Ballot and voting', detail: 'Ballot submission, duplicate-vote prevention and vote receipts are still under development.', state: 'Not enabled'),
         const StatusCard(icon: Icons.receipt_long_outlined, title: 'Vote confirmation', detail: 'No ballot has been submitted. Voting is not enabled yet.', state: 'Not enabled'),
         const SizedBox(height: 14),
         const Text('VoteSecure academic prototype — not approved or intended for real-world elections.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.black54)),
