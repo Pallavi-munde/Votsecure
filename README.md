@@ -90,3 +90,24 @@ The GitHub Actions workflow runs these tests on pushes and pull requests to `dev
 7. An administrator closes the election; results and CSV reporting become available.
 
 **Security boundary:** This is an academic prototype. Identity/authorization records and ballot records are stored in separate tables, but the design is not a cryptographically anonymous voting protocol and has not undergone an independent security audit. Do not use it for real elections or submit real identity/biometric data.
+
+
+## Final project package
+
+The project presentation and review documents are maintained in `docs/`:
+
+- [System architecture and Mermaid diagrams](docs/ARCHITECTURE.md)
+- [Security, privacy safeguards and known limitations](docs/SECURITY.md)
+- [End-to-end presentation demonstration guide](docs/DEMO_GUIDE.md)
+
+### Admin activity monitoring
+
+The administrator dashboard includes aggregate registered-account, KYC-submitted, OTP-verified, and election participation metrics. The activity endpoint is `GET /api/admin/reports/activity`. It intentionally returns no voter names, email addresses, account IDs, or candidate choices. This is operational monitoring, not a voter-level tracking feature.
+
+### Election lifecycle controls
+
+Election states follow a one-way lifecycle: `draft → published → closed`. Draft elections must have at least two candidates before publishing. A draft cannot be closed without publishing, published elections cannot be reverted to draft, and closed elections cannot be reopened or edited through the admin update endpoint.
+
+### New automated checks
+
+The backend test suite also verifies that the admin activity response contains aggregate metrics only and that invalid election state transitions are rejected. Run the suite using the instructions above.
