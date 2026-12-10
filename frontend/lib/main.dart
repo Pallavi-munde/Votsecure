@@ -139,6 +139,8 @@ class _VoterHomeState extends State<VoterHome> {
   bool electionsLoading = false;
   bool isAdmin = false;
   List<Map<String, dynamic>> adminElections = [];
+  Map<String, dynamic>? adminReport;
+  List<Map<String, dynamic>> auditEvents = [];
   int? selectedAdminElectionId;
   final adminTitle = TextEditingController();
   final adminRegion = TextEditingController();
@@ -183,11 +185,38 @@ class _VoterHomeState extends State<VoterHome> {
       if (r.statusCode == 200) {
         final data = jsonDecode(r.body);
         if (mounted) setState(() => isAdmin = data['is_admin'] == true);
-        if (data['is_admin'] == true) loadAdminElections();
+        if (data['is_admin'] == true) { loadAdminElections(); loadAdminReports(); }
       }
     } catch (_) {}
   }
 
+  Future<void> loadAdminReports() async {
+    try {
+      final responses = await Future.wait([
+        http.get(Uri.parse('$apiBaseUrl/api/admin/reports/overview'), headers: headers).timeout(const Duration(seconds: 25)),
+        http.get(Uri.parse('$apiBaseUrl/api/admin/reports/audit?limit=20'), headers: headers).timeout(const Duration(seconds: 25)),
+      ]);
+      if (responses[0].statusCode == 200 && responses[1].statusCode == 200 && mounted) {
+        final report = jsonDecode(responses[0].body);
+        final audit = jsonDecode(responses[1].body);
+        setState(() {
+          adminReport = Map<String, dynamic>.from(report as Map);
+          auditEvents = (audit['events'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> copyElectionCsv(int id) async {
+    try {
+      final r = await http.get(Uri.parse('$apiBaseUrl/api/admin/reports/elections/$id.csv'), headers: headers).timeout(const Duration(seconds: 25));
+      if (r.statusCode != 200) throw Exception('Could not generate report (' + r.statusCode.toString() + ').');
+      await Clipboard.setData(ClipboardData(text: r.body));
+      if (mounted) setState(() { message = 'Election CSV report copied. Paste it into a .csv file or spreadsheet.'; messageIsError = false; });
+    } catch (e) {
+      if (mounted) setState(() { message = e.toString().replaceFirst('Exception: ', ''); messageIsError = true; });
+    }
+  }
   Future<void> loadAdminElections() async {
     try {
       final r = await http.get(Uri.parse('$apiBaseUrl/api/admin/elections'), headers: headers).timeout(const Duration(seconds: 25));
@@ -306,7 +335,35 @@ class _VoterHomeState extends State<VoterHome> {
                     ? TextButton(onPressed: busy ? null : () => closeAdminElection(e['id'] as int), child: const Text('Close'))
                     : const Icon(Icons.check_circle_outline, color: Colors.green),
           )),
-          Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: loadAdminElections, icon: const Icon(Icons.refresh), label: const Text('Refresh'))),
+          Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: () { loadAdminElections(); loadAdminReports(); }, icon: const Icon(Icons.refresh), label: const Text('Refresh'))),
+          const Divider(height: 30),
+          const Text('Admin reports & audit trail', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          if (adminReport != null) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              _reportMetric('Elections', adminReport!['election_count']),
+              _reportMetric('Published', adminReport!['published_count']),
+              _reportMetric('Closed', adminReport!['closed_count']),
+              _reportMetric('Total ballots', adminReport!['total_ballots']),
+            ]),
+            const SizedBox(height: 12),
+            ...(adminReport!['elections'] as List).map((raw) {
+              final item = Map<String, dynamic>.from(raw as Map);
+              return ListTile(contentPadding: EdgeInsets.zero,
+                title: Text(item['title'].toString()),
+                subtitle: Text(item['status'].toString() + ' · ' + item['ballot_count'].toString() + ' ballots · ' + item['candidate_count'].toString() + ' candidates · ' + item['region'].toString()),
+                trailing: IconButton(tooltip: 'Copy CSV report', onPressed: busy ? null : () => copyElectionCsv(item['id'] as int), icon: const Icon(Icons.file_download_outlined)),
+              );
+            }),
+          ] else const Text('Reports are loading. Use Refresh to try again.', style: TextStyle(color: Colors.black54)),
+          const SizedBox(height: 8),
+          const Text('Recent admin activity', style: TextStyle(fontWeight: FontWeight.bold)),
+          if (auditEvents.isEmpty) const Text('No admin activity recorded yet.', style: TextStyle(color: Colors.black54))
+          else ...auditEvents.take(8).map((event) => ListTile(dense: true, contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.history, size: 18), title: Text(event['action'].toString()),
+            subtitle: Text(event['detail'].toString()),
+            trailing: Text(event['created_at'].toString().replaceFirst('T', ' ').split('.').first, style: const TextStyle(fontSize: 10)),
+          )),
         ]),
       ),
     );
@@ -611,6 +668,8 @@ class _VoterHomeState extends State<VoterHome> {
     );
   }
 }
+
+Widget _reportMetric(String label, dynamic value) => Chip(avatar: const Icon(Icons.analytics_outlined, size: 16), label: Text(label + ': ' + (value ?? 0).toString()));
 
 class StatusCard extends StatelessWidget {
   const StatusCard({super.key, required this.icon, required this.title, required this.detail, required this.state});
