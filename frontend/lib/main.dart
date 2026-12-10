@@ -129,6 +129,16 @@ class _VoterHomeState extends State<VoterHome> {
   String kycStatus = 'Loading';
   bool otpVerified = false;
   bool electionsLoading = false;
+  bool isAdmin = false;
+  List<Map<String, dynamic>> adminElections = [];
+  int? selectedAdminElectionId;
+  final adminTitle = TextEditingController();
+  final adminRegion = TextEditingController();
+  final adminDescription = TextEditingController();
+  final adminCandidateName = TextEditingController();
+  final adminCandidateParty = TextEditingController();
+  final adminCandidateSymbol = TextEditingController();
+  final adminCandidateManifesto = TextEditingController();
   List<Map<String, dynamic>> elections = [];
   final Map<int, List<Map<String, dynamic>>> candidatesByElection = {};
   String? demoOtp;
@@ -136,9 +146,9 @@ class _VoterHomeState extends State<VoterHome> {
   bool messageIsError = false;
 
   @override
-  void initState() { super.initState(); loadStatus(); loadElections(); }
+  void initState() { super.initState(); loadStatus(); loadElections(); loadAdminAccess(); }
   @override
-  void dispose() { referenceController.dispose(); otpController.dispose(); super.dispose(); }
+  void dispose() { referenceController.dispose(); otpController.dispose(); adminTitle.dispose(); adminRegion.dispose(); adminDescription.dispose(); adminCandidateName.dispose(); adminCandidateParty.dispose(); adminCandidateSymbol.dispose(); adminCandidateManifesto.dispose(); super.dispose(); }
 
   Map<String, String> get headers => {
     'Content-Type': 'application/json',
@@ -153,6 +163,125 @@ class _VoterHomeState extends State<VoterHome> {
         setState(() { kycStatus = data['kyc_status']?.toString() ?? 'not_submitted'; otpVerified = data['otp_verified'] == true; });
       }
     } catch (_) { if (mounted) setState(() => message = 'Could not load verification status.'); }
+  }
+
+  Future<void> loadAdminAccess() async {
+    try {
+      final r = await http.get(Uri.parse('$apiBaseUrl/api/admin/access'), headers: headers).timeout(const Duration(seconds: 20));
+      if (r.statusCode == 200) {
+        final data = jsonDecode(r.body);
+        if (mounted) setState(() => isAdmin = data['is_admin'] == true);
+        if (data['is_admin'] == true) loadAdminElections();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> loadAdminElections() async {
+    try {
+      final r = await http.get(Uri.parse('$apiBaseUrl/api/admin/elections'), headers: headers).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode == 200 && mounted) {
+        setState(() {
+          adminElections = (data['elections'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          if (selectedAdminElectionId == null && adminElections.any((e) => e['status'] == 'draft')) {
+            selectedAdminElectionId = adminElections.firstWhere((e) => e['status'] == 'draft')['id'] as int;
+          }
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> createAdminElection() async {
+    if (adminTitle.text.trim().length < 3 || adminRegion.text.trim().length < 2) {
+      setState(() { message = 'Enter an election title and region.'; messageIsError = true; });
+      return;
+    }
+    await perform(() async {
+      final r = await http.post(Uri.parse('$apiBaseUrl/api/admin/elections'), headers: headers, body: jsonEncode({
+        'title': adminTitle.text.trim(), 'region': adminRegion.text.trim(),
+        'description': adminDescription.text.trim(), 'election_type': 'local',
+      })).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode != 201) throw Exception(data['detail'] ?? 'Could not create election.');
+      setState(() { selectedAdminElectionId = data['id'] as int; adminTitle.clear(); adminRegion.clear(); adminDescription.clear(); message = 'Draft election created.'; messageIsError = false; });
+      await loadAdminElections();
+    });
+  }
+
+  Future<void> addAdminCandidate() async {
+    if (selectedAdminElectionId == null || adminCandidateName.text.trim().length < 2 || adminCandidateParty.text.trim().length < 2 || adminCandidateSymbol.text.trim().isEmpty) {
+      setState(() { message = 'Select a draft election and enter candidate name, party and symbol.'; messageIsError = true; });
+      return;
+    }
+    await perform(() async {
+      final r = await http.post(Uri.parse('$apiBaseUrl/api/admin/elections/$selectedAdminElectionId/candidates'), headers: headers, body: jsonEncode({
+        'full_name': adminCandidateName.text.trim(), 'party_name': adminCandidateParty.text.trim(),
+        'symbol': adminCandidateSymbol.text.trim(), 'manifesto': adminCandidateManifesto.text.trim(),
+      })).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode != 201) throw Exception(data['detail'] ?? 'Could not add candidate.');
+      setState(() { adminCandidateName.clear(); adminCandidateParty.clear(); adminCandidateSymbol.clear(); adminCandidateManifesto.clear(); message = 'Candidate added to draft election.'; messageIsError = false; });
+      await loadAdminElections();
+    });
+  }
+
+  Future<void> publishAdminElection(int id) async {
+    await perform(() async {
+      final r = await http.patch(Uri.parse('$apiBaseUrl/api/admin/elections/$id'), headers: headers, body: jsonEncode({'status': 'published'})).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode != 200) throw Exception(data['detail'] ?? 'Could not publish election.');
+      setState(() { message = 'Election published and visible to voters.'; messageIsError = false; });
+      await loadAdminElections();
+      await loadElections();
+    });
+  }
+
+  Widget buildAdminSection() {
+    if (!isAdmin) return const SizedBox.shrink();
+    final drafts = adminElections.where((e) => e['status'] == 'draft').toList();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Administrator · Election management', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+          const Text('Create a draft, add at least two candidates, then publish it for voter browsing.', style: TextStyle(color: Colors.black54)),
+          const SizedBox(height: 14),
+          TextField(controller: adminTitle, decoration: const InputDecoration(labelText: 'Election title')),
+          const SizedBox(height: 10),
+          TextField(controller: adminRegion, decoration: const InputDecoration(labelText: 'Region / constituency')),
+          const SizedBox(height: 10),
+          TextField(controller: adminDescription, maxLines: 2, decoration: const InputDecoration(labelText: 'Description (optional)')),
+          const SizedBox(height: 10),
+          OutlinedButton(onPressed: busy ? null : createAdminElection, child: const Text('Create draft election')),
+          const Divider(height: 28),
+          const Text('Add candidate to draft', style: TextStyle(fontWeight: FontWeight.bold)),
+          DropdownButtonFormField<int>(
+            value: selectedAdminElectionId,
+            decoration: const InputDecoration(labelText: 'Select draft election'),
+            items: drafts.map((e) => DropdownMenuItem<int>(value: e['id'] as int, child: Text(e['title'].toString(), overflow: TextOverflow.ellipsis))).toList(),
+            onChanged: (value) => setState(() => selectedAdminElectionId = value),
+          ),
+          const SizedBox(height: 10),
+          TextField(controller: adminCandidateName, decoration: const InputDecoration(labelText: 'Candidate full name')),
+          const SizedBox(height: 10),
+          TextField(controller: adminCandidateParty, decoration: const InputDecoration(labelText: 'Party / group')),
+          const SizedBox(height: 10),
+          TextField(controller: adminCandidateSymbol, decoration: const InputDecoration(labelText: 'Election symbol')),
+          const SizedBox(height: 10),
+          TextField(controller: adminCandidateManifesto, maxLines: 2, decoration: const InputDecoration(labelText: 'Manifesto (optional)')),
+          const SizedBox(height: 10),
+          FilledButton(onPressed: busy || selectedAdminElectionId == null ? null : addAdminCandidate, child: const Text('Add candidate')),
+          const Divider(height: 28),
+          ...adminElections.map((e) => ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(e['title'].toString()),
+            subtitle: Text('${e['region']} · ${e['candidate_count']} candidates · ${e['status']}'),
+            trailing: e['status'] == 'draft' ? TextButton(onPressed: busy ? null : () => publishAdminElection(e['id'] as int), child: const Text('Publish')) : const Icon(Icons.check_circle_outline, color: Colors.green),
+          )),
+          Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: loadAdminElections, icon: const Icon(Icons.refresh), label: const Text('Refresh'))),
+        ]),
+      ),
+    );
   }
 
   Future<void> loadElections() async {
@@ -313,6 +442,7 @@ class _VoterHomeState extends State<VoterHome> {
           const SizedBox(height: 6),
           Text(otpVerified ? 'OTP status: Verified' : 'OTP status: Not verified', style: const TextStyle(fontWeight: FontWeight.w600)),
         ]))),
+        buildAdminSection(),
         buildElectionSection(),
         if (message != null) Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Text(message!, style: TextStyle(color: messageIsError ? Colors.red.shade700 : Colors.green.shade700))),
         if (busy) const Padding(padding: EdgeInsets.all(8), child: Center(child: CircularProgressIndicator())),
