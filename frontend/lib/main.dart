@@ -76,7 +76,7 @@ class _AuthGateState extends State<AuthGate> {
 
   @override
   Widget build(BuildContext context) {
-    if (token != null && voter != null) return VoterHome(voter: voter!, onSignOut: signOut);
+    if (token != null && voter != null) return VoterHome(voter: voter!, token: token!, onSignOut: signOut);
     return Scaffold(
       appBar: AppBar(backgroundColor: const Color(0xFF102A43), foregroundColor: Colors.white, title: const Row(children: [Icon(Icons.how_to_vote_rounded), SizedBox(width: 10), Text('VoteSecure', style: TextStyle(fontWeight: FontWeight.bold))])),
       body: Center(child: SingleChildScrollView(padding: const EdgeInsets.all(20), child: ConstrainedBox(
@@ -113,17 +113,102 @@ class _AuthGateState extends State<AuthGate> {
   }
 }
 
-class VoterHome extends StatelessWidget {
-  const VoterHome({super.key, required this.voter, required this.onSignOut});
+class VoterHome extends StatefulWidget {
+  const VoterHome({super.key, required this.voter, required this.token, required this.onSignOut});
   final Map<String, dynamic> voter;
+  final String token;
   final VoidCallback onSignOut;
   @override
+  State<VoterHome> createState() => _VoterHomeState();
+}
+
+class _VoterHomeState extends State<VoterHome> {
+  final referenceController = TextEditingController();
+  final otpController = TextEditingController();
+  bool busy = false;
+  String kycStatus = 'Loading';
+  bool otpVerified = false;
+  String? demoOtp;
+  String? message;
+  bool messageIsError = false;
+
+  @override
+  void initState() { super.initState(); loadStatus(); }
+  @override
+  void dispose() { referenceController.dispose(); otpController.dispose(); super.dispose(); }
+
+  Map<String, String> get headers => {
+    'Content-Type': 'application/json',
+    'Authorization': 'Bearer ${widget.token}',
+  };
+
+  Future<void> loadStatus() async {
+    try {
+      final r = await http.get(Uri.parse('$apiBaseUrl/api/verification/status'), headers: headers).timeout(const Duration(seconds: 20));
+      final data = jsonDecode(r.body);
+      if (r.statusCode == 200 && mounted) {
+        setState(() { kycStatus = data['kyc_status']?.toString() ?? 'not_submitted'; otpVerified = data['otp_verified'] == true; });
+      }
+    } catch (_) { if (mounted) setState(() => message = 'Could not load verification status.'); }
+  }
+
+  Future<void> submitKyc() async {
+    final reference = referenceController.text.trim();
+    if (reference.length < 6) {
+      setState(() { message = 'Enter a demo reference of at least 6 characters.'; messageIsError = true; });
+      return;
+    }
+    await perform(() async {
+      final r = await http.post(Uri.parse('$apiBaseUrl/api/verification/kyc'), headers: headers, body: jsonEncode({'demo_reference': reference})).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode != 200) throw Exception(data['detail'] ?? 'KYC submission failed.');
+      setState(() { message = data['message']?.toString(); messageIsError = false; demoOtp = null; });
+      await loadStatus();
+    });
+  }
+
+  Future<void> requestOtp() async {
+    await perform(() async {
+      final r = await http.post(Uri.parse('$apiBaseUrl/api/verification/otp/request'), headers: headers, body: '{}').timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode != 200) throw Exception(data['detail'] ?? 'OTP request failed.');
+      setState(() {
+        demoOtp = data['demo_otp']?.toString();
+        message = data['message']?.toString();
+        messageIsError = demoOtp == null;
+      });
+    });
+  }
+
+  Future<void> verifyOtp() async {
+    final code = otpController.text.trim();
+    if (code.length != 6) {
+      setState(() { message = 'Enter the 6-digit OTP.'; messageIsError = true; });
+      return;
+    }
+    await perform(() async {
+      final r = await http.post(Uri.parse('$apiBaseUrl/api/verification/otp/verify'), headers: headers, body: jsonEncode({'code': code})).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode != 200) throw Exception(data['detail'] ?? 'OTP verification failed.');
+      setState(() { otpVerified = true; demoOtp = null; otpController.clear(); message = data['message']?.toString(); messageIsError = false; });
+      await loadStatus();
+    });
+  }
+
+  Future<void> perform(Future<void> Function() action) async {
+    setState(() { busy = true; message = null; });
+    try { await action(); }
+    catch (e) { if (mounted) setState(() { message = e.toString().replaceFirst('Exception: ', ''); messageIsError = true; }); }
+    finally { if (mounted) setState(() => busy = false); }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final name = voter['full_name']?.toString() ?? 'Voter';
-    final email = voter['email']?.toString() ?? '';
+    final name = widget.voter['full_name']?.toString() ?? 'Voter';
+    final email = widget.voter['email']?.toString() ?? '';
     return Scaffold(
-      appBar: AppBar(title: const Text('VoteSecure'), backgroundColor: const Color(0xFF102A43), foregroundColor: Colors.white, actions: [IconButton(tooltip: 'Sign out', onPressed: onSignOut, icon: const Icon(Icons.logout))]),
-      body: Center(child: SingleChildScrollView(padding: const EdgeInsets.all(20), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 620), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      appBar: AppBar(title: const Text('VoteSecure'), backgroundColor: const Color(0xFF102A43), foregroundColor: Colors.white, actions: [IconButton(tooltip: 'Sign out', onPressed: widget.onSignOut, icon: const Icon(Icons.logout))]),
+      body: Center(child: SingleChildScrollView(padding: const EdgeInsets.all(20), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 650), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Card(child: Padding(padding: const EdgeInsets.all(24), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           const CircleAvatar(radius: 28, backgroundColor: Color(0xFFE0F2F1), child: Icon(Icons.person, color: Color(0xFF0F766E), size: 30)),
           const SizedBox(height: 16),
@@ -132,8 +217,37 @@ class VoterHome extends StatelessWidget {
           const SizedBox(height: 14),
           const Chip(avatar: Icon(Icons.verified_user, size: 17, color: Colors.green), label: Text('Account authenticated')),
         ]))),
-        const SizedBox(height: 16),
-        const StatusCard(icon: Icons.fact_check_outlined, title: 'Voter account', detail: 'Your account is registered and authenticated.', state: 'Available'),
+        Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Step 1 · Demo KYC', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          const Text('Enter a synthetic voter reference for this academic demonstration. Do not enter Aadhaar, PAN, or real identity-document numbers.'),
+          const SizedBox(height: 14),
+          TextField(controller: referenceController, decoration: const InputDecoration(labelText: 'Demo voter reference', hintText: 'e.g. DEMO-2026-001')),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: busy ? null : submitKyc, child: const Text('Submit demo KYC')),
+          const SizedBox(height: 6),
+          Text('KYC status: $kycStatus', style: const TextStyle(fontWeight: FontWeight.w600)),
+        ]))),
+        Card(child: Padding(padding: const EdgeInsets.all(20), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Step 2 · OTP verification', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          const Text('This project currently uses a simulated OTP. It does not send an SMS.'),
+          const SizedBox(height: 12),
+          OutlinedButton(onPressed: busy || kycStatus != 'submitted' || otpVerified ? null : requestOtp, child: const Text('Generate demo OTP')),
+          if (demoOtp != null) ...[
+            const SizedBox(height: 10),
+            SelectableText('Demo OTP: $demoOtp', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, letterSpacing: 2, color: Color(0xFF0F766E))),
+            const Text('For testing only — not an SMS or a real authentication factor.', style: TextStyle(fontSize: 12, color: Colors.black54)),
+          ],
+          const SizedBox(height: 12),
+          TextField(controller: otpController, keyboardType: TextInputType.number, maxLength: 6, decoration: const InputDecoration(labelText: 'Enter 6-digit OTP', counterText: '')),
+          const SizedBox(height: 10),
+          FilledButton(onPressed: busy || demoOtp == null || otpVerified ? null : verifyOtp, child: const Text('Verify OTP')),
+          const SizedBox(height: 6),
+          Text(otpVerified ? 'OTP status: Verified' : 'OTP status: Not verified', style: const TextStyle(fontWeight: FontWeight.w600)),
+        ]))),
+        if (message != null) Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Text(message!, style: TextStyle(color: messageIsError ? Colors.red.shade700 : Colors.green.shade700))),
+        if (busy) const Padding(padding: EdgeInsets.all(8), child: Center(child: CircularProgressIndicator())),
         const StatusCard(icon: Icons.how_to_vote_outlined, title: 'Election and ballot', detail: 'Election and candidate APIs are still under development.', state: 'Coming next'),
         const StatusCard(icon: Icons.receipt_long_outlined, title: 'Vote confirmation', detail: 'No ballot has been submitted. Voting is not enabled yet.', state: 'Not enabled'),
         const SizedBox(height: 14),
