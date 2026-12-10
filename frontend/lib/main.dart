@@ -140,6 +140,7 @@ class _VoterHomeState extends State<VoterHome> {
   bool isAdmin = false;
   List<Map<String, dynamic>> adminElections = [];
   Map<String, dynamic>? adminReport;
+  Map<String, dynamic>? adminActivity;
   List<Map<String, dynamic>> auditEvents = [];
   int? selectedAdminElectionId;
   final adminTitle = TextEditingController();
@@ -195,12 +196,15 @@ class _VoterHomeState extends State<VoterHome> {
       final responses = await Future.wait([
         http.get(Uri.parse('$apiBaseUrl/api/admin/reports/overview'), headers: headers).timeout(const Duration(seconds: 25)),
         http.get(Uri.parse('$apiBaseUrl/api/admin/reports/audit?limit=20'), headers: headers).timeout(const Duration(seconds: 25)),
+        http.get(Uri.parse('$apiBaseUrl/api/admin/reports/activity'), headers: headers).timeout(const Duration(seconds: 25)),
       ]);
-      if (responses[0].statusCode == 200 && responses[1].statusCode == 200 && mounted) {
+      if (responses[0].statusCode == 200 && responses[1].statusCode == 200 && responses[2].statusCode == 200 && mounted) {
         final report = jsonDecode(responses[0].body);
         final audit = jsonDecode(responses[1].body);
+        final activity = jsonDecode(responses[2].body);
         setState(() {
           adminReport = Map<String, dynamic>.from(report as Map);
+          adminActivity = Map<String, dynamic>.from(activity as Map);
           auditEvents = (audit['events'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
         });
       }
@@ -336,6 +340,26 @@ class _VoterHomeState extends State<VoterHome> {
                     : const Icon(Icons.check_circle_outline, color: Colors.green),
           )),
           Align(alignment: Alignment.centerRight, child: TextButton.icon(onPressed: () { loadAdminElections(); loadAdminReports(); }, icon: const Icon(Icons.refresh), label: const Text('Refresh'))),
+          const Divider(height: 30),
+          const Text('Voter activity · privacy-preserving aggregates', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const Text('Monitoring shows totals and election-level participation only. It does not reveal voter identities or candidate choices.', style: TextStyle(color: Colors.black54)),
+          if (adminActivity != null) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              _reportMetric('Registered accounts', adminActivity!['registered_accounts']),
+              _reportMetric('KYC submitted', adminActivity!['kyc_submitted_accounts']),
+              _reportMetric('OTP verified', adminActivity!['otp_verified_accounts']),
+            ]),
+            ...(adminActivity!['participation_by_election'] as List).map((raw) {
+              final item = Map<String, dynamic>.from(raw as Map);
+              return ListTile(dense: true, contentPadding: EdgeInsets.zero,
+                title: Text(item['election_title'].toString()),
+                subtitle: Text('Status: ${item['status']} · Region-verified: ${item['verified_voters_in_region']} · Participated: ${item['authorized_participants']} · Not yet participated: ${item['not_yet_authorized']}'),
+                trailing: Text('${item['ballot_count']} ballots'),
+              );
+            }),
+            Text(adminActivity!['privacy_note'].toString(), style: const TextStyle(fontSize: 11, color: Colors.black54)),
+          ] else const Text('Activity metrics are loading. Use Refresh to try again.', style: TextStyle(color: Colors.black54)),
           const Divider(height: 30),
           const Text('Admin reports & audit trail', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           if (adminReport != null) ...[
