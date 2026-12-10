@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 const apiBaseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: 'https://votesecure-api-90g7.onrender.com');
@@ -106,7 +107,7 @@ class _AuthGateState extends State<AuthGate> {
           FilledButton(onPressed: busy ? null : submit, style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F766E), padding: const EdgeInsets.symmetric(vertical: 15)), child: busy ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : Text(isRegister ? 'Create account' : 'Sign in')),
           TextButton(onPressed: busy ? null : () => setState(() { isRegister = !isRegister; message = null; }), child: Text(isRegister ? 'Already registered? Sign in' : 'New voter? Create an account')),
           const Divider(height: 28),
-          const Text('Demo notice: This academic prototype supports account access, simulated KYC/OTP and published election listings. Ballot casting and official vote counting are not enabled. Do not use for real elections.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.black54)),
+          const Text('Demo notice: This academic prototype supports account access, simulated KYC/OTP, eligibility, one demo ballot, receipt verification and closed-election tallies. It is not approved for real elections.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.black54)),
         ]))),
       ))),
     );
@@ -124,6 +125,13 @@ class VoterHome extends StatefulWidget {
 
 class _VoterHomeState extends State<VoterHome> {
   final referenceController = TextEditingController();
+  final regionController = TextEditingController();
+  final receiptController = TextEditingController();
+  String? lastReceipt;
+  Map<String, dynamic>? receiptStatus;
+  final Map<int, Map<String, dynamic>> eligibilityByElection = {};
+  final Map<int, int> selectedCandidateByElection = {};
+  final Map<int, Map<String, dynamic>> resultsByElection = {};
   final otpController = TextEditingController();
   bool busy = false;
   String kycStatus = 'Loading';
@@ -148,7 +156,7 @@ class _VoterHomeState extends State<VoterHome> {
   @override
   void initState() { super.initState(); loadStatus(); loadElections(); loadAdminAccess(); }
   @override
-  void dispose() { referenceController.dispose(); otpController.dispose(); adminTitle.dispose(); adminRegion.dispose(); adminDescription.dispose(); adminCandidateName.dispose(); adminCandidateParty.dispose(); adminCandidateSymbol.dispose(); adminCandidateManifesto.dispose(); super.dispose(); }
+  void dispose() { referenceController.dispose(); regionController.dispose(); receiptController.dispose(); otpController.dispose(); adminTitle.dispose(); adminRegion.dispose(); adminDescription.dispose(); adminCandidateName.dispose(); adminCandidateParty.dispose(); adminCandidateSymbol.dispose(); adminCandidateManifesto.dispose(); super.dispose(); }
 
   Map<String, String> get headers => {
     'Content-Type': 'application/json',
@@ -160,7 +168,11 @@ class _VoterHomeState extends State<VoterHome> {
       final r = await http.get(Uri.parse('$apiBaseUrl/api/verification/status'), headers: headers).timeout(const Duration(seconds: 20));
       final data = jsonDecode(r.body);
       if (r.statusCode == 200 && mounted) {
-        setState(() { kycStatus = data['kyc_status']?.toString() ?? 'not_submitted'; otpVerified = data['otp_verified'] == true; });
+        setState(() {
+          kycStatus = data['kyc_status']?.toString() ?? 'not_submitted';
+          otpVerified = data['otp_verified'] == true;
+          if ((data['region'] ?? '').toString().isNotEmpty) regionController.text = data['region'].toString();
+        });
       }
     } catch (_) { if (mounted) setState(() => message = 'Could not load verification status.'); }
   }
@@ -297,6 +309,65 @@ class _VoterHomeState extends State<VoterHome> {
     } finally { if (mounted) setState(() => electionsLoading = false); }
   }
 
+  Future<void> loadEligibility(int electionId) async {
+    try {
+      final r = await http.get(Uri.parse('$apiBaseUrl/api/voting/elections/$electionId/eligibility'), headers: headers).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode != 200) throw Exception(data['detail'] ?? 'Could not check eligibility.');
+      if (mounted) setState(() => eligibilityByElection[electionId] = Map<String, dynamic>.from(data as Map));
+    } catch (e) {
+      if (mounted) setState(() => message = e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> castDemoBallot(int electionId) async {
+    final candidateId = selectedCandidateByElection[electionId];
+    if (candidateId == null) {
+      setState(() { message = 'Select one candidate before submitting.'; messageIsError = true; });
+      return;
+    }
+    await perform(() async {
+      final r = await http.post(
+        Uri.parse('$apiBaseUrl/api/voting/elections/$electionId/ballot'),
+        headers: headers,
+        body: jsonEncode({'candidate_id': candidateId}),
+      ).timeout(const Duration(seconds: 30));
+      final data = jsonDecode(r.body);
+      if (r.statusCode != 201) throw Exception(data['detail'] ?? 'Ballot submission failed.');
+      setState(() {
+        lastReceipt = data['receipt_code']?.toString();
+        receiptController.text = lastReceipt ?? '';
+        receiptStatus = null;
+        message = 'Your demo ballot was accepted. Save the receipt code now.';
+        messageIsError = false;
+      });
+      await loadEligibility(electionId);
+      await loadElections();
+    });
+  }
+
+  Future<void> checkReceipt() async {
+    final code = receiptController.text.trim();
+    if (code.length < 30) {
+      setState(() { message = 'Paste the complete receipt code.'; messageIsError = true; });
+      return;
+    }
+    await perform(() async {
+      final r = await http.get(Uri.parse('$apiBaseUrl/api/voting/receipts/${Uri.encodeComponent(code)}')).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode != 200) throw Exception(data['detail'] ?? 'Receipt not found.');
+      setState(() { receiptStatus = Map<String, dynamic>.from(data as Map); message = 'Receipt verified: ballot accepted.'; messageIsError = false; });
+    });
+  }
+
+  Future<void> loadResults(int electionId) async {
+    try {
+      final r = await http.get(Uri.parse('$apiBaseUrl/api/voting/elections/$electionId/results'), headers: headers).timeout(const Duration(seconds: 25));
+      final data = jsonDecode(r.body);
+      if (r.statusCode == 200 && mounted) setState(() => resultsByElection[electionId] = Map<String, dynamic>.from(data as Map));
+    } catch (_) {}
+  }
+
   Future<void> loadCandidates(int electionId) async {
     try {
       final r = await http.get(Uri.parse('$apiBaseUrl/api/elections/$electionId/candidates'), headers: headers).timeout(const Duration(seconds: 25));
@@ -327,7 +398,13 @@ class _VoterHomeState extends State<VoterHome> {
             return Card(
               margin: const EdgeInsets.only(top: 8),
               child: ExpansionTile(
-                onExpansionChanged: (expanded) { if (expanded && !candidatesByElection.containsKey(id)) loadCandidates(id); },
+                onExpansionChanged: (expanded) {
+                  if (expanded) {
+                    if (!candidatesByElection.containsKey(id)) loadCandidates(id);
+                    if (!eligibilityByElection.containsKey(id) && e['status'] == 'published') loadEligibility(id);
+                    if (e['status'] == 'closed' && !resultsByElection.containsKey(id)) loadResults(id);
+                  }
+                },
                 leading: const Icon(Icons.how_to_vote_outlined, color: Color(0xFF0F766E)),
                 title: Text(e['title']?.toString() ?? 'Election', style: const TextStyle(fontWeight: FontWeight.w600)),
                 subtitle: Text('${e['region'] ?? ''} · ${e['election_type'] ?? 'local'} · ${e['candidate_count'] ?? 0} candidates'),
@@ -340,6 +417,51 @@ class _VoterHomeState extends State<VoterHome> {
                     subtitle: Text('${candidate['party_name'] ?? ''} · Symbol: ${candidate['symbol'] ?? ''}${(candidate['manifesto'] ?? '').toString().isNotEmpty ? '\n${candidate['manifesto']}' : ''}'),
                     isThreeLine: (candidate['manifesto'] ?? '').toString().isNotEmpty,
                   )),
+                  if (e['status'] == 'published') ...[
+                    const Divider(),
+                    if (!eligibilityByElection.containsKey(id))
+                      OutlinedButton.icon(onPressed: busy ? null : () => loadEligibility(id), icon: const Icon(Icons.fact_check_outlined), label: const Text('Check voter eligibility')),
+                    if (eligibilityByElection.containsKey(id)) ...[
+                      Text(
+                        eligibilityByElection[id]!['reason']?.toString() ?? 'Eligibility not checked',
+                        style: TextStyle(
+                          color: eligibilityByElection[id]!['eligible'] == true ? Colors.green.shade700 : Colors.orange.shade800,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (eligibilityByElection[id]!['eligible'] == true) ...[
+                        const SizedBox(height: 8),
+                        ...candidates.map((candidate) => RadioListTile<int>(
+                          value: candidate['id'] as int,
+                          groupValue: selectedCandidateByElection[id],
+                          onChanged: (value) => setState(() => selectedCandidateByElection[id] = value!),
+                          title: Text(candidate['full_name'].toString()),
+                          subtitle: Text('${candidate['party_name']} · ${candidate['symbol']}'),
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                        )),
+                        FilledButton.icon(
+                          onPressed: busy || candidates.isEmpty ? null : () => castDemoBallot(id),
+                          icon: const Icon(Icons.how_to_vote),
+                          label: const Text('Submit one demo ballot'),
+                        ),
+                      ],
+                    ],
+                  ],
+                  if (e['status'] == 'closed') ...[
+                    const Divider(),
+                    if (!resultsByElection.containsKey(id))
+                      TextButton(onPressed: () => loadResults(id), child: const Text('Load final results')),
+                    if (resultsByElection.containsKey(id)) ...[
+                      Text('Final tally · ${resultsByElection[id]!['total_ballots']} ballots', style: const TextStyle(fontWeight: FontWeight.bold)),
+                      ...((resultsByElection[id]!['results'] as List).map((row) => ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(row['full_name'].toString()),
+                        subtitle: Text('${row['party_name']} · ${row['symbol']}'),
+                        trailing: Text(row['votes'].toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                      ))),
+                    ],
+                  ],
                 ],
               ),
             );
@@ -351,12 +473,12 @@ class _VoterHomeState extends State<VoterHome> {
 
   Future<void> submitKyc() async {
     final reference = referenceController.text.trim();
-    if (reference.length < 6) {
-      setState(() { message = 'Enter a demo reference of at least 6 characters.'; messageIsError = true; });
+    if (reference.length < 6 || regionController.text.trim().length < 2) {
+      setState(() { message = 'Enter a demo reference and your demo region (at least 2 characters).'; messageIsError = true; });
       return;
     }
     await perform(() async {
-      final r = await http.post(Uri.parse('$apiBaseUrl/api/verification/kyc'), headers: headers, body: jsonEncode({'demo_reference': reference})).timeout(const Duration(seconds: 25));
+      final r = await http.post(Uri.parse('$apiBaseUrl/api/verification/kyc'), headers: headers, body: jsonEncode({'demo_reference': reference, 'region': regionController.text.trim()})).timeout(const Duration(seconds: 25));
       final data = jsonDecode(r.body);
       if (r.statusCode != 200) throw Exception(data['detail'] ?? 'KYC submission failed.');
       setState(() { message = data['message']?.toString(); messageIsError = false; demoOtp = null; });
@@ -420,6 +542,8 @@ class _VoterHomeState extends State<VoterHome> {
           const Text('Enter a synthetic voter reference for this academic demonstration. Do not enter Aadhaar, PAN, or real identity-document numbers.'),
           const SizedBox(height: 14),
           TextField(controller: referenceController, decoration: const InputDecoration(labelText: 'Demo voter reference', hintText: 'e.g. DEMO-2026-001')),
+          const SizedBox(height: 10),
+          TextField(controller: regionController, decoration: const InputDecoration(labelText: 'Demo region / constituency', hintText: 'Must match the election region')),
           const SizedBox(height: 12),
           FilledButton(onPressed: busy ? null : submitKyc, child: const Text('Submit demo KYC')),
           const SizedBox(height: 6),
@@ -445,10 +569,27 @@ class _VoterHomeState extends State<VoterHome> {
         ]))),
         buildAdminSection(),
         buildElectionSection(),
+        Card(child: Padding(padding: const EdgeInsets.all(18), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('Vote receipt verification', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const Text('Paste the receipt code shown after a successful demo ballot. Verification confirms acceptance only; it never displays the selected candidate.'),
+          const SizedBox(height: 10),
+          TextField(controller: receiptController, decoration: const InputDecoration(labelText: 'Receipt code')),
+          const SizedBox(height: 10),
+          OutlinedButton(onPressed: busy ? null : checkReceipt, child: const Text('Verify receipt')),
+          if (lastReceipt != null) ...[
+            const SizedBox(height: 12),
+            const Text('Your new receipt — copy and keep it safe:', style: TextStyle(fontWeight: FontWeight.w600)),
+            SelectableText(lastReceipt!, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+            Align(alignment: Alignment.centerRight, child: TextButton.icon(
+              onPressed: () { Clipboard.setData(ClipboardData(text: lastReceipt!)); setState(() { message = 'Receipt copied.'; messageIsError = false; }); },
+              icon: const Icon(Icons.copy), label: const Text('Copy receipt'),
+            )),
+          ],
+          if (receiptStatus != null) Text('Verified · ${receiptStatus!['election_title']} · ${receiptStatus!['cast_at']}', style: const TextStyle(color: Colors.green, fontWeight: FontWeight.w600)),
+        ]))),
         if (message != null) Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Text(message!, style: TextStyle(color: messageIsError ? Colors.red.shade700 : Colors.green.shade700))),
         if (busy) const Padding(padding: EdgeInsets.all(8), child: Center(child: CircularProgressIndicator())),
-        const StatusCard(icon: Icons.how_to_vote_outlined, title: 'Ballot and voting', detail: 'Ballot submission, duplicate-vote prevention and vote receipts are still under development.', state: 'Not enabled'),
-        const StatusCard(icon: Icons.receipt_long_outlined, title: 'Vote confirmation', detail: 'No ballot has been submitted. Voting is not enabled yet.', state: 'Not enabled'),
+        const StatusCard(icon: Icons.privacy_tip_outlined, title: 'Demo ballot privacy', detail: 'The voter one-vote guard is stored separately from the ballot choice. The prototype is not a cryptographic anonymity guarantee.', state: 'Prototype'),
         const SizedBox(height: 14),
         const Text('VoteSecure academic prototype — not approved or intended for real-world elections.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.black54)),
       ])))),

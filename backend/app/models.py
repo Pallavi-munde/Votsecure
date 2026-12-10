@@ -69,3 +69,29 @@ class Candidate(Base):
     symbol: Mapped[str] = mapped_column(String(80), nullable=False)
     manifesto: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class VoteAuthorization(Base):
+    """Identity-side one-vote guard; deliberately contains no candidate choice."""
+    __tablename__ = "vote_authorizations"
+    __table_args__ = (
+        UniqueConstraint("election_id", "voter_id", name="uq_vote_authorization_election_voter"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    election_id: Mapped[int] = mapped_column(ForeignKey("elections.id", ondelete="CASCADE"), nullable=False, index=True)
+    voter_id: Mapped[int] = mapped_column(ForeignKey("voter_accounts.id", ondelete="CASCADE"), nullable=False, index=True)
+    region: Mapped[str] = mapped_column(String(120), nullable=False)
+    authorized_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class Ballot(Base):
+    """Ballot box side: no voter_id or other direct voter identity is stored here."""
+    __tablename__ = "ballots"
+    __table_args__ = (UniqueConstraint("receipt_hash", name="uq_ballot_receipt_hash"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    election_id: Mapped[int] = mapped_column(ForeignKey("elections.id", ondelete="CASCADE"), nullable=False, index=True)
+    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id"), nullable=False, index=True)
+    receipt_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    cast_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)

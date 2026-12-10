@@ -2,11 +2,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.auth import router as auth_router
 from app.verification import router as verification_router
 from app.elections import router as elections_router
+from app.voting import router as voting_router
 from app.db import database_is_available, engine
 from app.models import Base
 
@@ -16,6 +18,11 @@ async def lifespan(app: FastAPI):
     # For this learning prototype, create missing tables at startup.
     # Use Alembic migrations before any production deployment.
     Base.metadata.create_all(bind=engine)
+    # Lightweight additive migration for databases created before voter-region eligibility.
+    columns = {column["name"] for column in inspect(engine).get_columns("voter_verifications")}
+    if "region" not in columns:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE voter_verifications ADD COLUMN region VARCHAR(120) NOT NULL DEFAULT ''"))
     yield
 
 
@@ -44,6 +51,7 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(verification_router)
 app.include_router(elections_router)
+app.include_router(voting_router)
 
 
 @app.get("/", tags=["system"])

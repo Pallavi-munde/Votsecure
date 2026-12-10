@@ -20,8 +20,9 @@ MAX_OTP_ATTEMPTS = 5
 
 
 class KycSubmission(BaseModel):
-    # A synthetic project reference only; never submit Aadhaar or real document numbers.
+    # Synthetic reference and declared demo region only; never submit real identity details.
     demo_reference: str = Field(min_length=6, max_length=40, pattern=r"^[A-Za-z0-9-]+$")
+    region: str = Field(min_length=2, max_length=120)
 
 
 class OtpSubmission(BaseModel):
@@ -50,6 +51,7 @@ def verification_status(
     return {
         "kyc_status": record.kyc_status,
         "otp_verified": record.otp_verified,
+        "region": record.region,
         "can_request_otp": record.kyc_status == "submitted" and not record.otp_verified,
     }
 
@@ -62,10 +64,11 @@ def submit_demo_kyc(
 ):
     record = _record_for(db, voter.id)
     if record is None:
-        record = VoterVerification(voter_id=voter.id, demo_reference=payload.demo_reference, kyc_status="submitted")
+        record = VoterVerification(voter_id=voter.id, demo_reference=payload.demo_reference, region=payload.region.strip(), kyc_status="submitted")
         db.add(record)
     else:
         record.demo_reference = payload.demo_reference
+        record.region = payload.region.strip()
         record.kyc_status = "submitted"
         record.otp_hash = None
         record.otp_expires_at = None

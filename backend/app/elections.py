@@ -90,7 +90,7 @@ def list_published_elections(
     voter: VoterAccount = Depends(get_current_voter),
     db: Session = Depends(get_db),
 ):
-    elections = db.scalars(select(Election).where(Election.status == "published").order_by(Election.id.desc())).all()
+    elections = db.scalars(select(Election).where(Election.status.in_(["published", "closed"])).order_by(Election.id.desc())).all()
     result = []
     for election in elections:
         count = db.scalar(select(func.count(Candidate.id)).where(Candidate.election_id == election.id)) or 0
